@@ -111,7 +111,6 @@ jobs:
         run: npm run build
 
       - name: Setup Pages
-        continue-on-error: true
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
@@ -121,5 +120,4 @@ jobs:
 
       - name: Deploy to GitHub Pages
         id: deployment
-        continue-on-error: true
         uses: actions/deploy-pages@v4
