@@ -193,6 +193,21 @@ export interface Order {
   created_at: string;
 }
 
-export type PageRoute = 'home' | 'about' | 'catalog' | 'book' | 'cart' | 'delivery' | 'sellers';
+export type PageRoute = 'home' | 'about' | 'catalog' | 'book' | 'cart' | 'delivery' | 'sellers' | 'admin';
+
+export interface BookCreateRequest {
+  isbn: string;
+  title: string;
+  author: string;
+  price: number;
+  discount_price?: number | null;
+  format: BookFormat;
+  category_id?: string;
+  publication_year?: number;
+  pages?: number;
+  description?: string;
+}
+
+export type BookUpdateRequest = Partial<BookCreateRequest>;
 
 export type FilterCategoryKey = 'all' | 'novels' | 'translations' | 'children' | 'programming';

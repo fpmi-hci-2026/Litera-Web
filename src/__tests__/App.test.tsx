@@ -2,11 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
-import { formatPriceBr, literaApi } from '../api/literaApi';
+import { ApiHttpError, formatPriceBr, literaApi, saveStoredUser } from '../api/literaApi';
 
 describe('Litera-Web Application', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    window.history.pushState({}, '', '/');
     vi.restoreAllMocks();
     // Simulate offline backend so tests run deterministically with fallback seed data
     vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Network offline'));
@@ -166,5 +167,184 @@ describe('Litera-Web Application', () => {
     await user.click(screen.getByRole('tab', { name: 'Подключение MCP' }));
     expect(screen.getByTestId('mcp-guide-panel')).toBeInTheDocument();
     expect(screen.getByText(/litera-bookstore-mcp-server/i)).toBeInTheDocument();
+  });
+
+  it('DEF-001: surfaces ApiHttpError in AuthModal on HTTP 401 and validates password length', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/auth/login')) {
+        return new Response(JSON.stringify({ detail: 'Неверный email или пароль' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error('Network offline');
+    });
+
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: 'Профиль пользователя' }));
+
+    const passwordInput = screen.getByLabelText('Пароль');
+    await user.clear(passwordInput);
+    await user.type(passwordInput, '123');
+    await user.click(screen.getByRole('button', { name: 'Войти в Litera' }));
+    expect(await screen.findByTestId('auth-error')).toHaveTextContent(
+      'Пароль должен содержать не менее 6 символов.',
+    );
+
+    await user.clear(passwordInput);
+    await user.type(passwordInput, 'wrongpass1');
+    await user.click(screen.getByRole('button', { name: 'Войти в Litera' }));
+
+    const alert = await screen.findByTestId('auth-error');
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(alert).toHaveTextContent('Неверный email или пароль');
+    expect(window.localStorage.getItem('litera_access_token_v1')).toBeNull();
+  });
+
+  it('DEF-002: validates CartView contact fields and surfaces HTTP 422 from createOrder', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: /Добавить «Тунманхандия» в корзину/i }));
+    await user.click(screen.getByRole('button', { name: 'Открыть корзину' }));
+
+    const nameInput = await screen.findByLabelText('Имя получателя');
+    await user.clear(nameInput);
+    await user.click(screen.getByRole('button', { name: 'Оформить заказ' }));
+
+    const errBanner = await screen.findByTestId('checkout-error');
+    expect(errBanner).toHaveAttribute('role', 'alert');
+    expect(errBanner).toHaveTextContent(/имя получателя/i);
+
+    await user.type(nameInput, 'Иван Петров');
+    const phoneInput = screen.getByLabelText('Телефон');
+    await user.clear(phoneInput);
+    await user.type(phoneInput, '123');
+    await user.click(screen.getByRole('button', { name: 'Оформить заказ' }));
+    expect(await screen.findByTestId('checkout-error')).toHaveTextContent(/номер телефона/i);
+
+    await user.clear(phoneInput);
+    await user.type(phoneInput, '+375441112233');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'Товар отсутствует на складе' }), {
+        status: 422,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Оформить заказ' }));
+    expect(await screen.findByTestId('checkout-error')).toHaveTextContent(
+      'Товар отсутствует на складе',
+    );
+    expect(screen.queryByTestId('order-confirmation')).not.toBeInTheDocument();
+  });
+
+  it('DEF-003: renders catalog pagination for 14 books and error banner with retry on HTTP 500', async () => {
+    const user = userEvent.setup();
+    window.history.pushState({}, '', '/catalog');
+    render(<App />);
+
+    const pagination = await screen.findByTestId('catalog-pagination');
+    expect(pagination).toHaveTextContent('Страница 1 из 2');
+
+    await user.click(within(pagination).getByRole('button', { name: '2' }));
+    expect(await screen.findByTestId('catalog-pagination')).toHaveTextContent('Страница 2 из 2');
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'Database unavailable' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await user.click(within(screen.getByTestId('catalog-pagination')).getByRole('button', { name: '1' }));
+
+    const errorBanner = await screen.findByTestId('catalog-error');
+    expect(errorBanner).toHaveAttribute('role', 'alert');
+    expect(errorBanner).toHaveTextContent(/Database unavailable/i);
+
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Network offline'));
+    await user.click(within(errorBanner).getByRole('button', { name: 'Повторить' }));
+    expect(await screen.findByTestId('catalog-pagination')).toBeInTheDocument();
+  });
+
+  it('DEF-004: supports URL routing and RBAC-protected AdminBooksView', async () => {
+    const user = userEvent.setup();
+    window.history.pushState({}, '', '/admin');
+    const { unmount } = render(<App />);
+
+    expect(await screen.findByTestId('admin-login-prompt')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Управление' })).not.toBeInTheDocument();
+    unmount();
+
+    saveStoredUser(
+      {
+        id: 'cust-1',
+        email: 'customer@litera.by',
+        full_name: 'Покупатель',
+        role: 'CUSTOMER',
+        bonus_balance: 0,
+      },
+      'cust-jwt',
+    );
+    const second = render(<App />);
+    expect(await screen.findByTestId('access-denied')).toHaveTextContent('Доступ запрещён (403)');
+    expect(screen.queryByRole('button', { name: 'Управление' })).not.toBeInTheDocument();
+    second.unmount();
+
+    saveStoredUser(
+      {
+        id: 'admin-1',
+        email: 'admin@litera.by',
+        full_name: 'Администратор',
+        role: 'ADMIN',
+        bonus_balance: 0,
+      },
+      'admin-jwt-token',
+    );
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/books') && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            id: 'new-book-1',
+            isbn: '978-5-00000-111-1',
+            title: 'Новая книга',
+            author: 'Тестовый Автор',
+            price: 42,
+            format: 'HARDCOVER',
+            rating: 5,
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      throw new Error('Network offline');
+    });
+
+    render(<App />);
+    expect(await screen.findByTestId('admin-books-view')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Управление' })).toBeInTheDocument();
+
+    await user.type(screen.getByPlaceholderText('Название книги'), 'Новая книга');
+    await user.type(screen.getByPlaceholderText('Имя автора'), 'Тестовый Автор');
+    await user.type(screen.getByPlaceholderText('978-5-00000-000-0'), '978-5-00000-111-1');
+    await user.type(screen.getByPlaceholderText('35.00'), '42');
+    await user.click(screen.getByRole('button', { name: 'Создать книгу' }));
+
+    expect(await screen.findByTestId('admin-success')).toHaveTextContent('Книга «Новая книга» добавлена.');
+    const postCall = fetchSpy.mock.calls.find(
+      ([u, opts]) => String(u).endsWith('/books') && opts?.method === 'POST',
+    );
+    expect(postCall).toBeDefined();
+    expect((postCall?.[1]?.headers as Record<string, string>)?.Authorization).toBe(
+      'Bearer admin-jwt-token',
+    );
+  });
+
+  it('ApiHttpError preserves status and detail', () => {
+    const err = new ApiHttpError(409, 'Email already exists');
+    expect(err.status).toBe(409);
+    expect(err.detail).toBe('Email already exists');
   });
 });

@@ -8,9 +8,11 @@ import {
   AuthResponse,
   Book,
   BookAvailability,
+  BookCreateRequest,
   BookDetail,
   BookListResponse,
   BookPreviewResponse,
+  BookUpdateRequest,
   Branch,
   CartItemResponse,
   CartResponse,
@@ -20,6 +22,18 @@ import {
   OrderCreateRequest,
   UserProfile,
 } from '../types/litera';
+
+export class ApiHttpError extends Error {
+  status: number;
+  detail: string;
+
+  constructor(status: number, detail: string) {
+    super(detail || `HTTP ${status}`);
+    this.name = 'ApiHttpError';
+    this.status = status;
+    this.detail = detail || `HTTP ${status}`;
+  }
+}
 
 export const API_BASE_URL: string =
   import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
@@ -48,7 +62,7 @@ function getSessionId(): string {
   return id;
 }
 
-function getAuthToken(): string | null {
+export function getAuthToken(): string | null {
   if (typeof window === 'undefined') return null;
   return window.localStorage.getItem(TOKEN_STORAGE_KEY);
 }
@@ -102,7 +116,25 @@ async function requestJson<T>(
       signal: controller.signal,
     });
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+      let detail = `HTTP ${response.status}`;
+      try {
+        const body = await response.json();
+        if (typeof body?.detail === 'string') {
+          detail = body.detail;
+        } else if (Array.isArray(body?.detail) && body.detail.length > 0) {
+          detail = body.detail
+            .map((item: { msg?: string }) => item.msg || JSON.stringify(item))
+            .join('; ');
+        } else if (typeof body?.message === 'string') {
+          detail = body.message;
+        }
+      } catch {
+        // Non-JSON error response
+      }
+      throw new ApiHttpError(response.status, detail);
+    }
+    if (response.status === 204) {
+      return undefined as T;
     }
     return (await response.json()) as T;
   } finally {
@@ -215,20 +247,37 @@ export const literaApi = {
     if (params.sort) query.set('sort', params.sort);
     if (params.page) query.set('page', String(params.page));
     if (params.limit) query.set('limit', String(params.limit));
-    if (params.inStockOnly !== undefined) query.set('in_stock', String(params.inStockOnly));
+    if (params.inStockOnly) query.set('in_stock', 'true');
 
     try {
       const qs = query.toString();
-      const response = await requestJson<BookListResponse>(`/books${qs ? `?${qs}` : ''}`);
+      const response = await requestJson<BookListResponse & { pages?: number }>(
+        `/books${qs ? `?${qs}` : ''}`,
+      );
       let items = response.items.map(enrichBookFromSeed);
-      if (params.categories && params.categories.length > 0 && !params.categories.includes('all')) {
+      const hasCatFilter =
+        params.categories && params.categories.length > 0 && !params.categories.includes('all');
+      if (hasCatFilter) {
         items = items.filter((b) => matchesCategoryFilters(b as BookDetail, params.categories));
       }
+      const limit = response.limit || params.limit || 20;
+      const total = hasCatFilter ? items.length : (response.total ?? items.length);
+      const total_pages =
+        response.total_pages ?? response.pages ?? Math.max(1, Math.ceil(total / limit));
       return {
-        data: { ...response, items, total: items.length },
+        data: {
+          items,
+          total,
+          page: response.page || params.page || 1,
+          limit,
+          total_pages,
+        },
         offline: false,
       };
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiHttpError) {
+        throw err;
+      }
       const q = (params.q || '').trim().toLowerCase();
       let filtered = SEED_BOOKS.filter((book) => {
         const matchesQuery =
@@ -252,17 +301,42 @@ export const literaApi = {
 
       const page = params.page || 1;
       const limit = params.limit || 20;
+      const total_pages = Math.max(1, Math.ceil(filtered.length / limit));
+      const safePage = Math.min(Math.max(1, page), total_pages);
+      const start = (safePage - 1) * limit;
       return {
         data: {
-          items: filtered,
+          items: filtered.slice(start, start + limit),
           total: filtered.length,
-          page,
+          page: safePage,
           limit,
-          total_pages: Math.max(1, Math.ceil(filtered.length / limit)),
+          total_pages,
         },
         offline: true,
       };
     }
+  },
+
+  async createBook(payload: BookCreateRequest): Promise<BookDetail> {
+    const book = await requestJson<BookDetail>('/books', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return enrichBookFromSeed(book);
+  },
+
+  async updateBook(id: string, payload: BookUpdateRequest): Promise<BookDetail> {
+    const book = await requestJson<BookDetail>(`/books/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    return enrichBookFromSeed(book);
+  },
+
+  async deleteBook(id: string): Promise<void> {
+    await requestJson<void>(`/books/${id}`, {
+      method: 'DELETE',
+    });
   },
 
   async getBookById(id: string): Promise<BookDetail> {
@@ -433,7 +507,10 @@ export const literaApi = {
       });
       await this.clearCartLocal();
       return order;
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiHttpError) {
+        throw err;
+      }
       const itemsTotal = cartItems.reduce((sum, item) => sum + item.item_total, 0);
       const deliveryCost = payload.delivery_type === 'COURIER' ? 5.0 : 0.0;
       const totalPrice = Number((itemsTotal + deliveryCost).toFixed(2));
@@ -482,7 +559,10 @@ export const literaApi = {
       });
       saveStoredUser(auth.user, auth.tokens.access_token);
       return auth;
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiHttpError) {
+        throw err;
+      }
       const demoUser: UserProfile = {
         ...DEFAULT_GUEST_USER,
         email: email.trim() || 'user@litera.by',
@@ -513,7 +593,10 @@ export const literaApi = {
       });
       saveStoredUser(auth.user, auth.tokens.access_token);
       return auth;
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiHttpError) {
+        throw err;
+      }
       const demoUser: UserProfile = {
         id: `user-${Date.now()}`,
         email: email.trim() || 'user@litera.by',

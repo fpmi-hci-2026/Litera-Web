@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Litera Logo">
+  <rect width="512" height="512" rx="96" fill="#0B0B0D"/>
+  <rect x="24" y="24" width="464" height="464" rx="80" fill="none" stroke="#D4A017" stroke-opacity="0.35" stroke-width="6"/>
+  <path d="M128 118c0-16 12-28 28-28 45 0 80 14 100 36 20-22 55-36 100-36 16 0 28 12 28 28v162c0 14-10 24-24 24-42 0-76 12-104 33-28-21-62-33-104-33-14 0-24-10-24-24V118z" fill="none" stroke="#D4A017" stroke-width="18" stroke-linejoin="round"/>
+  <path d="M256 126v210" stroke="#EAB308" stroke-width="12" stroke-linecap="round"/>
+  <path d="M164 154h58M164 192h58M164 230h46M290 154h58M290 192h58M302 230h46" stroke="#F9FAFB" stroke-opacity="0.88" stroke-width="10" stroke-linecap="round"/>
+  <line x1="156" y1="364" x2="356" y2="364" stroke="#D4A017" stroke-opacity="0.45" stroke-width="3" stroke-linecap="round"/>
+  <text x="256" y="426" text-anchor="middle" fill="#F9FAFB" font-family="'Playfair Display', Georgia, serif" font-size="56" font-weight="700" letter-spacing="10">LITERA</text>
+</svg>

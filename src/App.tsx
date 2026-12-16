@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { getStoredUser, literaApi } from './api/literaApi';
+import { ApiHttpError, getStoredUser, literaApi } from './api/literaApi';
 import { AboutBranchesView } from './components/AboutBranchesView';
+import { AdminBooksView } from './components/AdminBooksView';
 import { AiAssistantWidget } from './components/AiAssistantWidget';
 import { AuthModal } from './components/AuthModal';
 import { BookDetailView } from './components/BookDetailView';
@@ -23,11 +24,70 @@ import {
   UserProfile,
 } from './types/litera';
 
+const BASE_PREFIX = '/Litera-Web';
+const CATALOG_PAGE_LIMIT = 8;
+
+function getRouteBase(): string {
+  if (typeof window === 'undefined') return '';
+  return window.location.pathname.startsWith(BASE_PREFIX) ? BASE_PREFIX : '';
+}
+
+function parsePageFromPathname(pathname: string): PageRoute {
+  const stripped = pathname.startsWith(BASE_PREFIX)
+    ? pathname.slice(BASE_PREFIX.length) || '/'
+    : pathname;
+  const normalized = stripped.replace(/\/+$/, '') || '/';
+  switch (normalized) {
+    case '/catalog':
+      return 'catalog';
+    case '/cart':
+      return 'cart';
+    case '/about':
+      return 'about';
+    case '/delivery':
+      return 'delivery';
+    case '/sellers':
+      return 'sellers';
+    case '/admin':
+      return 'admin';
+    default:
+      return 'home';
+  }
+}
+
+function pageToPath(page: PageRoute): string {
+  const base = getRouteBase();
+  switch (page) {
+    case 'catalog':
+    case 'book':
+      return `${base}/catalog`;
+    case 'cart':
+      return `${base}/cart`;
+    case 'about':
+      return `${base}/about`;
+    case 'delivery':
+      return `${base}/delivery`;
+    case 'sellers':
+      return `${base}/sellers`;
+    case 'admin':
+      return `${base}/admin`;
+    default:
+      return `${base}/`;
+  }
+}
+
 export function App() {
-  const [currentPage, setCurrentPage] = useState<PageRoute>('home');
+  const [currentPage, setCurrentPage] = useState<PageRoute>(() =>
+    typeof window !== 'undefined' ? parsePageFromPathname(window.location.pathname) : 'home',
+  );
   const [books, setBooks] = useState<Book[]>(SEED_BOOKS);
   const [catalogBooks, setCatalogBooks] = useState<Book[]>(SEED_BOOKS);
   const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState('');
+  const [catalogPage, setCatalogPage] = useState(1);
+  const [catalogTotalPages, setCatalogTotalPages] = useState(1);
+  const [catalogTotal, setCatalogTotal] = useState(SEED_BOOKS.length);
+  const [catalogReloadKey, setCatalogReloadKey] = useState(0);
   const [branches, setBranches] = useState<Branch[]>(SEED_BRANCHES);
   const [selectedBook, setSelectedBook] = useState<BookDetail>(SEED_BOOKS[0]);
   const [readerBook, setReaderBook] = useState<BookDetail | null>(null);
@@ -59,10 +119,24 @@ export function App() {
   }, [toastMessage]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      setCurrentPage(parsePageFromPathname(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  useEffect(() => {
     let active = true;
-    literaApi.getBooks().then((res) => {
-      if (active) setBooks(res.data.items);
-    });
+    literaApi
+      .getBooks()
+      .then((res) => {
+        if (active) setBooks(res.data.items);
+      })
+      .catch(() => {
+        // Keep seed books on home if initial fetch returns server error
+      });
     literaApi.getBranches().then((res) => {
       if (active) setBranches(res);
     });
@@ -72,39 +146,61 @@ export function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [catalogReloadKey]);
 
   useEffect(() => {
     let active = true;
     setCatalogLoading(true);
+    setCatalogError('');
     literaApi
       .getBooks({
         q: searchQuery,
         categories: selectedCategories,
         inStockOnly,
         sort: sortBy,
+        page: catalogPage,
+        limit: CATALOG_PAGE_LIMIT,
       })
       .then((res) => {
         if (active) {
           setCatalogBooks(res.data.items);
+          setCatalogTotalPages(res.data.total_pages);
+          setCatalogTotal(res.data.total);
+          setCatalogLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setCatalogError(
+            err instanceof ApiHttpError
+              ? `Ошибка загрузки каталога (${err.status}): ${err.detail}`
+              : 'Не удалось загрузить каталог книг.',
+          );
           setCatalogLoading(false);
         }
       });
     return () => {
       active = false;
     };
-  }, [searchQuery, selectedCategories, inStockOnly, sortBy]);
+  }, [searchQuery, selectedCategories, inStockOnly, sortBy, catalogPage, catalogReloadKey]);
 
   const navigate = (page: PageRoute) => {
     setCurrentPage(page);
-    if (typeof window !== 'undefined' && window.scrollTo) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (typeof window !== 'undefined') {
+      const nextPath = pageToPath(page);
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState({ page }, '', nextPath);
+      }
+      if (window.scrollTo) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     }
   };
 
   const handleHeroSearch = (query: string) => {
     setSearchQuery(query);
     setSelectedCategories(['all']);
+    setCatalogPage(1);
     navigate('catalog');
   };
 
@@ -142,6 +238,7 @@ export function App() {
   };
 
   const handleToggleCategory = (category: FilterCategoryKey) => {
+    setCatalogPage(1);
     if (category === 'all') {
       setSelectedCategories(['all']);
       return;
@@ -161,6 +258,7 @@ export function App() {
     setSelectedCategories(['all']);
     setInStockOnly(false);
     setSortBy('popularity');
+    setCatalogPage(1);
   };
 
   return (
@@ -192,15 +290,30 @@ export function App() {
           <CatalogView
             books={catalogBooks}
             loading={catalogLoading}
+            error={catalogError}
+            page={catalogPage}
+            totalPages={catalogTotalPages}
+            totalBooks={catalogTotal}
             searchQuery={searchQuery}
             selectedCategories={selectedCategories}
             inStockOnly={inStockOnly}
             sortBy={sortBy}
             cartCount={cart.items_count}
-            onSearchChange={setSearchQuery}
+            onSearchChange={(val) => {
+              setSearchQuery(val);
+              setCatalogPage(1);
+            }}
             onToggleCategory={handleToggleCategory}
-            onToggleInStock={setInStockOnly}
-            onSortChange={setSortBy}
+            onToggleInStock={(val) => {
+              setInStockOnly(val);
+              setCatalogPage(1);
+            }}
+            onSortChange={(val) => {
+              setSortBy(val);
+              setCatalogPage(1);
+            }}
+            onPageChange={setCatalogPage}
+            onRetry={() => setCatalogReloadKey((k) => k + 1)}
             onResetFilters={handleResetFilters}
             onSelectBook={handleSelectBook}
             onAddToCart={handleAddToCart}
@@ -238,6 +351,16 @@ export function App() {
         )}
 
         {currentPage === 'sellers' && <SellersView onNavigate={navigate} />}
+
+        {currentPage === 'admin' && (
+          <AdminBooksView
+            user={user}
+            books={books}
+            onOpenAuth={() => setAuthModalOpen(true)}
+            onBooksChanged={() => setCatalogReloadKey((k) => k + 1)}
+            onNavigateHome={() => navigate('home')}
+          />
+        )}
       </main>
 
       <Footer onNavigate={navigate} />

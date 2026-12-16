@@ -55,6 +55,15 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             );
           })}
+          {user.role === 'ADMIN' && (
+            <button
+              type="button"
+              className={`nav-link${currentPage === 'admin' ? ' nav-link-active' : ''}`}
+              onClick={() => onNavigate('admin')}
+            >
+              Управление
+            </button>
+          )}
         </nav>
 
         <div className="header-actions">

@@ -56,8 +56,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run Vitest suite
-        run: npm test
+      - name: Run Vitest suite with coverage
+        run: npm run test:coverage
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitest-coverage
+          path: coverage/
+          if-no-files-found: ignore
 
   build:
     name: Production Build & Docker Image

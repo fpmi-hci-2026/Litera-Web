@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { formatPriceBr, getEffectivePrice, literaApi } from '../api/literaApi';
+import { ApiHttpError, formatPriceBr, getEffectivePrice, literaApi } from '../api/literaApi';
 import {
   Branch,
   CartResponse,
@@ -35,8 +35,8 @@ export const CartView: React.FC<CartViewProps> = ({
   const [branchId, setBranchId] = useState<string>(branches[0]?.id || '');
   const [address, setAddress] = useState('г. Минск, пр-т Независимости, 4, кв. 12');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CARD_ONLINE');
-  const [contactName, setContactName] = useState(user.full_name || 'Читатель Litera');
-  const [contactPhone, setContactPhone] = useState(user.phone || '+375449876543');
+  const [contactName, setContactName] = useState(user.full_name || '');
+  const [contactPhone, setContactPhone] = useState(user.phone || '');
   const [submitting, setSubmitting] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
@@ -47,6 +47,19 @@ export const CartView: React.FC<CartViewProps> = ({
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cart.items.length === 0) return;
+
+    const trimmedName = contactName.trim();
+    const trimmedPhone = contactPhone.trim();
+    const phoneDigits = trimmedPhone.replace(/\D/g, '');
+
+    if (trimmedName.length < 2) {
+      setErrorMsg('Укажите имя получателя (не менее 2 символов).');
+      return;
+    }
+    if (!trimmedPhone || phoneDigits.length < 9 || !/^[+\d][\d\s()-]+$/.test(trimmedPhone)) {
+      setErrorMsg('Укажите корректный номер телефона (например, +375449876543).');
+      return;
+    }
     if (deliveryType === 'COURIER' && !address.trim()) {
       setErrorMsg('Укажите адрес доставки для курьера.');
       return;
@@ -61,8 +74,8 @@ export const CartView: React.FC<CartViewProps> = ({
           branch_id: deliveryType === 'PICKUP_BRANCH' ? branchId || branches[0]?.id : null,
           delivery_address: deliveryType === 'COURIER' ? address.trim() : null,
           payment_method: paymentMethod,
-          contact_name: contactName.trim() || 'Читатель Litera',
-          contact_phone: contactPhone.trim() || '+375449876543',
+          contact_name: trimmedName,
+          contact_phone: trimmedPhone,
           items: cart.items.map((item) => ({
             book_id: item.book.id,
             quantity: item.quantity,
@@ -72,6 +85,12 @@ export const CartView: React.FC<CartViewProps> = ({
       );
       setConfirmedOrder(order);
       onOrderCreated(order);
+    } catch (err) {
+      if (err instanceof ApiHttpError) {
+        setErrorMsg(err.detail);
+      } else {
+        setErrorMsg('Не удалось оформить заказ. Попробуйте позже.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -168,7 +187,7 @@ export const CartView: React.FC<CartViewProps> = ({
               })}
             </div>
 
-            <form className="checkout-box" onSubmit={handleCheckout}>
+            <form className="checkout-box" onSubmit={handleCheckout} noValidate>
               <div className="delivery-toggle-group" role="radiogroup" aria-label="Способ доставки">
                 <label
                   className={`delivery-option${deliveryType === 'PICKUP_BRANCH' ? ' delivery-option-active' : ''}`}
@@ -255,7 +274,11 @@ export const CartView: React.FC<CartViewProps> = ({
                 </select>
               </label>
 
-              {errorMsg && <p className="checkout-error">{errorMsg}</p>}
+              {errorMsg && (
+                <p className="checkout-error" role="alert" data-testid="checkout-error">
+                  {errorMsg}
+                </p>
+              )}
 
               <div className="cart-total-row" data-testid="cart-total">
                 Итого: {formatPriceBr(finalTotal)}

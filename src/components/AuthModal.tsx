@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { literaApi } from '../api/literaApi';
+import { ApiHttpError, literaApi } from '../api/literaApi';
 import { UserProfile } from '../types/litera';
 
 interface AuthModalProps {
@@ -21,19 +21,42 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('+375449876543');
   const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg('');
+
+    const trimmedEmail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setErrorMsg('Введите корректный email.');
+      return;
+    }
+    if (password.length < 6) {
+      setErrorMsg('Пароль должен содержать не менее 6 символов.');
+      return;
+    }
+    if (mode === 'register' && fullName.trim().length < 2) {
+      setErrorMsg('Введите имя и фамилию (не менее 2 символов).');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const auth =
         mode === 'login'
-          ? await literaApi.login(email, password)
-          : await literaApi.register(email, password, fullName || 'Читатель Litera', phone);
+          ? await literaApi.login(trimmedEmail, password)
+          : await literaApi.register(trimmedEmail, password, fullName.trim(), phone.trim() || undefined);
       onAuthSuccess(auth.user);
       onClose();
+    } catch (err) {
+      if (err instanceof ApiHttpError) {
+        setErrorMsg(err.detail);
+      } else {
+        setErrorMsg('Не удалось выполнить авторизацию. Попробуйте позже.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -64,20 +87,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <button
             type="button"
             className={`auth-tab${mode === 'login' ? ' auth-tab-active' : ''}`}
-            onClick={() => setMode('login')}
+            onClick={() => {
+              setMode('login');
+              setErrorMsg('');
+            }}
           >
             Вход
           </button>
           <button
             type="button"
             className={`auth-tab${mode === 'register' ? ' auth-tab-active' : ''}`}
-            onClick={() => setMode('register')}
+            onClick={() => {
+              setMode('register');
+              setErrorMsg('');
+            }}
           >
             Регистрация
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="auth-form">
+        <form onSubmit={handleSubmit} className="auth-form" noValidate>
           {mode === 'register' && (
             <>
               <label className="form-field">
@@ -122,6 +151,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               required
             />
           </label>
+
+          {errorMsg && (
+            <p className="checkout-error" role="alert" data-testid="auth-error">
+              {errorMsg}
+            </p>
+          )}
 
           <div className="auth-actions">
             <button type="submit" className="gold-filled-btn" disabled={submitting}>
