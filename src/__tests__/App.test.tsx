@@ -148,4 +148,23 @@ describe('Litera-Web Application', () => {
     expect(res.data.items).toHaveLength(1);
     expect(res.data.items[0].author).toBe('Роберт Мартин');
   });
+
+  it('renders skip-link, mobile bottom navigation, and interactive Litera AI & MCP widget', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(screen.getByRole('link', { name: 'Перейти к основному содержимому' })).toBeInTheDocument();
+    const mobileNav = screen.getByRole('navigation', { name: 'Мобильная навигация' });
+    expect(within(mobileNav).getByRole('button', { name: 'Каталог' })).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('ai-launcher-btn'));
+    expect(screen.getByTestId('ai-assistant-panel')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Посоветуй книгу по программированию' }));
+    expect(await screen.findByText(/По разработке и алгоритмам рекомендую/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Подключение MCP' }));
+    expect(screen.getByTestId('mcp-guide-panel')).toBeInTheDocument();
+    expect(screen.getByText(/litera-bookstore-mcp-server/i)).toBeInTheDocument();
+  });
 });

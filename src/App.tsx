@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getStoredUser, literaApi } from './api/literaApi';
 import { AboutBranchesView } from './components/AboutBranchesView';
+import { AiAssistantWidget } from './components/AiAssistantWidget';
 import { AuthModal } from './components/AuthModal';
 import { BookDetailView } from './components/BookDetailView';
 import { CartView } from './components/CartView';
@@ -164,6 +165,10 @@ export function App() {
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Перейти к основному содержимому
+      </a>
+
       <Header
         currentPage={currentPage}
         onNavigate={navigate}
@@ -172,7 +177,7 @@ export function App() {
         onOpenAuth={() => setAuthModalOpen(true)}
       />
 
-      <main className="app-main">
+      <main id="main-content" className="app-main" tabIndex={-1}>
         {currentPage === 'home' && (
           <HomeView
             books={books}
@@ -252,6 +257,55 @@ export function App() {
         onClose={() => setReaderBook(null)}
         onAddToCart={handleAddToCart}
       />
+
+      <AiAssistantWidget
+        books={books}
+        branches={branches}
+        cartCount={cart.items_count}
+        cartTotal={cart.total_price}
+        onSelectBook={handleSelectBook}
+        onAddToCart={handleAddToCart}
+      />
+
+      <nav className="mobile-bottom-nav" aria-label="Мобильная навигация">
+        <button
+          type="button"
+          className={`mobile-nav-item${currentPage === 'home' ? ' mobile-nav-item-active' : ''}`}
+          onClick={() => navigate('home')}
+        >
+          <span className="mobile-nav-icon" aria-hidden="true">⌂</span>
+          <span>Главная</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-item${
+            currentPage === 'catalog' || currentPage === 'book' ? ' mobile-nav-item-active' : ''
+          }`}
+          onClick={() => navigate('catalog')}
+        >
+          <span className="mobile-nav-icon" aria-hidden="true">☰</span>
+          <span>Каталог</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-item${currentPage === 'cart' ? ' mobile-nav-item-active' : ''}`}
+          onClick={() => navigate('cart')}
+        >
+          <span className="mobile-nav-icon" aria-hidden="true">
+            🛒
+            {cart.items_count > 0 && <span className="mobile-nav-badge">{cart.items_count}</span>}
+          </span>
+          <span>Корзина</span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-item${currentPage === 'about' ? ' mobile-nav-item-active' : ''}`}
+          onClick={() => navigate('about')}
+        >
+          <span className="mobile-nav-icon" aria-hidden="true">ℹ</span>
+          <span>О нас</span>
+        </button>
+      </nav>
 
       {toastMessage && (
         <div className="toast-banner" role="status" aria-live="polite">
